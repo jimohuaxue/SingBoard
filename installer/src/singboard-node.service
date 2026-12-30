@@ -1,0 +1,25 @@
+[Unit]
+Description=SingBoard managed machine
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/singboard-node/credentials.env
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/singboard-node/credentials.env
+WorkingDirectory=/var/lib/singboard-node
+# Both streams pass through the filter before journald sees them. Keep pipeline failures.
+ExecStart=/bin/bash -o pipefail -c '/usr/local/lib/singboard-node/xboard-node -c /etc/singboard-node/config.yml 2>&1 | /usr/bin/python3 -I /usr/local/lib/singboard-node/panel.py filter'
+Restart=on-failure
+RestartSec=5s
+KillMode=control-group
+UMask=0077
+LimitNOFILE=1048576
+LimitCORE=0
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

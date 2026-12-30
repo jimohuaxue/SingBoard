@@ -1,0 +1,15 @@
+**
+!.env.example
+!app/
+!app/**
+!resources/
+!resources/**
+!theme/
+!theme/Xboard/
+!theme/Xboard/dashboard.blade.php
+!routes/
+!routes/web.php
+!public/
+!public/singboard/
+!public/singboard/**
+**/.git

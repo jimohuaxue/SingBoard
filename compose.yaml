@@ -1,0 +1,39 @@
+name: singboard-ce
+services:
+  panel:
+    image: ${SINGBOARD_IMAGE:-singboard-ce:local}
+    build:
+      context: ./panel
+      dockerfile: ../deploy/Panel.Dockerfile
+      args:
+        UPSTREAM: ${SINGBOARD_BASE:-ghcr.io/cedar2025/xboard@sha256:493c71b7c991c40eb3e114ccc6cbeda89d42b31e5a6341dd3eb9d7929dd7c13f}
+    restart: "no"
+    ports:
+      - "127.0.0.1:${SINGBOARD_PORT:-7001}:7001"
+    environment:
+      docker: 'true'
+      RESOURCE_PROFILE: minimal
+      ENABLE_SQLITE: 'true'
+      ENABLE_REDIS: 'true'
+      ENABLE_HORIZON: 'true'
+      ENABLE_CADDY: 'true'
+      ENABLE_WS_SERVER: 'true'
+      APP_DEBUG: 'false'
+    volumes:
+      - ${SINGBOARD_STATE:-./.state}/panel.env:/www/.env
+      - ${SINGBOARD_STATE:-./.state}/db:/www/.docker/.data
+      - logs:/www/storage/logs
+      - theme:/www/storage/theme
+      - plugins:/www/plugins
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:7001/api/v1/guest/comm/config') === false ? 1 : 0);"]
+      interval: 8s
+      timeout: 4s
+      retries: 8
+      start_period: 10s
+volumes:
+  logs:
+  theme:
+  plugins:
+  redis-data:

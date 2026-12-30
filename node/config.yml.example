@@ -1,0 +1,10 @@
+# Machine-mode example. The managed installer creates the private file locally.
+# Set the named environment variable through a private credentials file, NOT here.
+panel:
+  url: https://panel.example.com
+machine:
+  machine_id: 1
+  token_env: SINGBOARD_MACHINE_TOKEN
+kernel:
+  type: singbox
+  config_dir: /var/lib/singboard-node

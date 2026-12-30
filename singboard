@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Project-local lifecycle. Does not log credentials, modify the host or open a public port.
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+umask 077
+export TMPDIR=${TMPDIR:-/tmp}
+export SINGBOARD_STATE=${SINGBOARD_STATE:-$PWD/.state}
+export SINGBOARD_PORT=${SINGBOARD_PORT:-7001}
+state=$SINGBOARD_STATE
+base=http://127.0.0.1:$SINGBOARD_PORT
+[[ $state == /* && $state != / && ! -L $state ]] || { echo 'Use an absolute, dedicated state directory' >&2; exit 1; }
+compose() { docker compose -f compose.yaml "$@"; }
+installed() { [[ -s $state/db/database.sqlite && -s $state/panel.env ]] && grep -Eq '^INSTALLED=(true|1)$' "$state/panel.env"; }
+build() {
+  # The pinned base image supplies both upstream frontends.
+  if [[ -z ${SINGBOARD_BASE:-} ]] && [[ $(docker image inspect singboard-upstream:locked --format '{{.Id}}' 2>/dev/null || :) == sha256:3a32f4af1bf84a92fa2a44972643caa90d4d2a7926ff36b93285ea49f646c166 ]]; then
+    export SINGBOARD_BASE=singboard-upstream:locked
+  fi
+  compose build panel
+}
+case ${1:-help} in
+  init)
+    if [[ -e $state/panel.env || -e $state/db || -e $state/access.txt ]]; then
+      echo 'Refusing to overwrite state: already initialized or incomplete install' >&2; exit 1
+    fi
+    [[ $SINGBOARD_PORT =~ ^[0-9]{1,5}$ ]] && ((10#$SINGBOARD_PORT > 0 && 10#$SINGBOARD_PORT < 65536)) || exit 1
+    build
+    mkdir -p "$state"; chmod 700 "$state"; mkdir "$state/db"; touch "$state/panel.env"
+    compose run --rm --no-deps -T -e ADMIN_ACCOUNT="${ADMIN_ACCOUNT:-admin@example.test}" panel php artisan xboard:install --no-interaction >"$state/access.txt"
+    chmod 600 "$state/access.txt" "$state/panel.env"
+    installed || { echo "Installation failed; private log: $state/access.txt" >&2; exit 1; }
+    python3 - "$state" "$base" <<'PY'
+import sys,re,pathlib
+state,base=pathlib.Path(sys.argv[1]),sys.argv[2]
+f=state/'panel.env'
+f.write_text(re.sub('(?m)^APP_URL=.*$', 'APP_URL='+base, f.read_text()).replace('APP_NAME=XBoard','APP_NAME=SingBoard'))
+g=state/'access.txt'
+text=g.read_text().replace('http(s)://你的站点',base)
+if '管理员密码：' not in text or base+'/' not in text: raise SystemExit('Check private installer output')
+g.write_text('\n'.join(i for i in text.splitlines() if '管理员邮箱：' in i or '管理员密码：' in i or base+'/' in i)+'\n')
+PY
+    echo "Private initial credentials: $state/access.txt" ;;
+  build) build ;;
+  up|rebuild)
+    installed || { echo 'Initialize with ./singboard init' >&2; exit 1; }
+    if [[ $1 == rebuild ]]; then build; fi
+    compose up -d --no-build --wait --wait-timeout 110 panel
+    echo "$base/" ;;
+  backup)
+    installed || { echo 'Not installed' >&2; exit 1; }
+    python3 deploy/backup.py ;;
+  status) compose ps ;;
+  stop) compose stop panel ;;
+  down) compose down ;;
+  node-build)
+    mkdir -p bin; cd node
+    export CGO_ENABLED=0 GOMAXPROCS=${GOMAXPROCS:-2}
+    go build -trimpath -tags 'with_quic with_utls with_wireguard with_acme with_clash_api' -ldflags '-s -w -X main.version=singboard-local' -o ../bin/xboard-node ./cmd/xboard-node
+    go build -trimpath -ldflags '-s -w' -o ../bin/xbctl ./cmd/xbctl ;;
+  test)
+    docker run --network none --rm -e CACHE_DRIVER=array -e QUEUE_CONNECTION=sync -v "$PWD/tests:/checks:ro" -v "$PWD/panel/app:/www/app:ro" --entrypoint php "${SINGBOARD_IMAGE:-singboard-ce:local}" /checks/contracts.php
+    python3 tests/bootstrap_check.py
+    python3 tests/backup_check.py
+    bash tests/cache-check.sh ;;
+  *) echo 'usage: ./singboard {init|up|rebuild|build|node-build|test|status|backup|stop|down}' ;;
+esac
